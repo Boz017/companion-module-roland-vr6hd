@@ -25,15 +25,15 @@ module.exports = {
 				width: 6,
 				default: '0000'
 			},
-			/*{
+			{
 				type: 'number',
 				id: 'poll_interval',
-				label: 'Polling Interval (ms), set to 0 to disable polling',
-				min: 50,
-				max: 30000,
+				label: 'Feedback Poll Interval (ms, 0 disables polling)',
+				min: 0,
+				max: 10000,
 				default: 1000,
-				width: 3,
-			}*/
+				width: 6,
+			},
 			{
 				type: 'checkbox',
 				id: 'verbose',

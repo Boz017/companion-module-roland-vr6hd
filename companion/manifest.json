@@ -2,11 +2,11 @@
 	"id": "roland-vr6hd",
 	"name": "roland-vr6hd",
 	"shortname": "vr6hd",
-	"description": "VR-6hd",
-	"version": "1.0.0",
+	"description": "Roland VR-6HD video switcher control",
+	"version": "2.0.0",
 	"license": "MIT",
-	"repository": "git+https://github.com/cloudnativedaysjp/companion-module-roland-vr6hd.git",
-	"bugs": "https://github.com/cloudnativedaysjp/companion-module-roland-vr6hd/issues",
+	"repository": "git+https://github.com/cniajp/companion-module-roland-vr6hd.git",
+	"bugs": "https://github.com/cniajp/companion-module-roland-vr6hd/issues",
 	"maintainers": [
 		{
 			"name": "Joseph Adams",

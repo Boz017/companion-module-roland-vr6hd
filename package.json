@@ -1,13 +1,13 @@
 {
 	"name": "roland-vr6hd",
-	"version": "1.0.1",
+	"version": "2.0.0",
 	"main": "index.js",
 	"scripts": {
-		"test": "echo \"Error: no test specified\" && exit 1"
+		"test": "node --test"
 	},
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/cloudnativedaysjp/companion-module-roland-vr6hd.git"
+		"url": "git+https://github.com/cniajp/companion-module-roland-vr6hd.git"
 	},
 	"license": "MIT",
 	"dependencies": {

@@ -1,4 +1,4 @@
-// Roland-P20HD
+// Roland VR-6HD
 
 const { InstanceBase, InstanceStatus, runEntrypoint } = require('@companion-module/base')
 const UpgradeScripts = require('./src/upgrades')
@@ -33,11 +33,16 @@ class vr6hdInstance extends InstanceBase {
 
 		this.MODEL = '';
 		this.VERSION = '';
+		this.state = {};
 	}
 
 	async destroy() {
+		if (this._memoryNameRefreshTimer) clearTimeout(this._memoryNameRefreshTimer)
+		this._memoryNameRefreshTimer = null
+		this._authenticated = false
 		if (this.socket !== undefined) {
 			this.socket.destroy()
+			this.socket = undefined
 		}
 
 		if (this.INTERVAL !== undefined) {
