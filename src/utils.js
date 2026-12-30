@@ -3,27 +3,22 @@ const { InstanceStatus, TCPHelper } = require('@companion-module/base')
 module.exports = {
 	init_tcp: function() {
 		this.resetConnectionState()
-		if (this._memoryNameRefreshTimer) clearTimeout(this._memoryNameRefreshTimer)
-		this._memoryNameRefreshTimer = null
 		if (this.socket !== undefined) {
 			this.socket.destroy()
 			delete this.socket
 		}
 
-		if (this.config.port === undefined) this.config.port = 8023
-		if (!this.config.host) return
+		const port = this.config.port ?? 8023
+		if (!this.config.host) {
+			this.updateStatus(InstanceStatus.BadConfig, 'Enter the IP address of the VR-6HD.')
+			return
+		}
 
-		this.log('info', `Opening connection to ${this.config.host}:${this.config.port}`)
-		this.socket = new TCPHelper(this.config.host, this.config.port)
-		this._rxBuffer = ''
+		this.log('info', `Opening connection to ${this.config.host}:${port}`)
+		this.socket = new TCPHelper(this.config.host, port)
 
 		this.socket.on('error', (err) => {
 			this.resetConnectionState()
-			if (this._memoryNameRefreshTimer) clearTimeout(this._memoryNameRefreshTimer)
-			this._memoryNameRefreshTimer = null
-			if (this.config.verbose) this.log('warn', 'Error: ' + err)
-			if (this.INTERVAL) clearInterval(this.INTERVAL)
-			this.INTERVAL = null
 			this.handleError(err)
 		})
 		this.socket.on('connect', () => {
@@ -32,16 +27,20 @@ module.exports = {
 		})
 		this.socket.on('end', () => {
 			this.resetConnectionState()
-			if (this.INTERVAL) clearInterval(this.INTERVAL)
-			this.INTERVAL = null
-			if (this._memoryNameRefreshTimer) clearTimeout(this._memoryNameRefreshTimer)
-			this._memoryNameRefreshTimer = null
 			this.updateStatus(InstanceStatus.Connecting)
 		})
 		this.socket.on('data', (buffer) => this.receiveData(buffer.toString('utf8')))
 	},
 
+	stopPolling: function() {
+		clearInterval(this.INTERVAL)
+		clearTimeout(this._memoryNameRefreshTimer)
+		this.INTERVAL = null
+		this._memoryNameRefreshTimer = null
+	},
+
 	resetConnectionState: function() {
+		this.stopPolling()
 		this._authenticated = false
 		this._rxBuffer = ''
 		this.state = {}
@@ -53,31 +52,27 @@ module.exports = {
 	},
 
 	handleError: function(err) {
-		let error = err.toString()
-		let printedError = false
-		if (err.code === 'ECONNREFUSED') {
-			error = 'Unable to communicate with Device. Connection refused. Is this the right IP address? Is it still online?'
-			this.updateStatus(InstanceStatus.Error)
-			printedError = true
-		} else if (err.code === 'ETIMEDOUT') {
-			error = 'Unable to communicate with Device. Connection timed out. Is this the right IP address? Is it still online?'
-			this.updateStatus(InstanceStatus.Error)
-			printedError = true
-		} else if (err.code === 'ECONNRESET') {
-			error = 'The connection was reset. Check the log for more error information.'
-			this.updateStatus(InstanceStatus.Error)
-			printedError = true
+		const messages = {
+			ECONNREFUSED: 'Connection refused. Check the VR-6HD IP address and LAN settings.',
+			ETIMEDOUT: 'Connection timed out. Check the VR-6HD network connection.',
+			ECONNRESET: 'The VR-6HD connection was reset.',
 		}
-		this.log('error', error)
-		if (!printedError) this.updateStatus(InstanceStatus.UnknownError, error)
+		const message = messages[err.code] || String(err)
+		this.log('error', message)
+		this.updateStatus(messages[err.code] ? InstanceStatus.ConnectionFailure : InstanceStatus.UnknownError, message)
 	},
 
 	sendCommand: function(address, value) {
 		this.sendRawCommand(`DTH:${address},${value};`)
 	},
 
+	findChoice: function(choices, value) {
+		if (typeof value !== 'number' && typeof value !== 'string') return undefined
+		return choices.find(choice => String(choice.id) === String(value))
+	},
+
 	sourceName: function(source) {
-		const value = source === '' || source == null ? NaN : Number(source)
+		const value = typeof source === 'string' && /^\d+$/.test(source) ? Number(source) : source
 		if (Number.isInteger(value)) {
 			if (value >= 0 && value <= 5) return `HDMI${value + 1}`
 			if (value >= 12 && value <= 27) return `STILL${value - 11}`
@@ -183,30 +178,36 @@ module.exports = {
 	},
 
 	sendRawCommand: function(command) {
-		const value = String(command).trim()
-		const payload = (value.endsWith(';') ? value : value + ';') + '\n'
-		if (this.config.verbose) this.log('debug', 'Sending: ' + payload)
-		if (this._authenticated && this.socket && this.socket.isConnected) this.socket.send(payload).catch((error) => this.handleError(error))
-		else if (this.config.verbose) this.log('warn', 'Unable to send: Socket not connected.')
+		this.sendRawCommands([command])
 	},
 
 	sendRawCommands: function(commands) {
+		const socket = this.socket
+		if (!this._authenticated || !socket?.isConnected) {
+			if (this.config.verbose) this.log('warn', 'Unable to send: Socket not connected.')
+			return
+		}
 		const payload = commands.map((command) => {
 			const value = String(command).trim()
 			return value.endsWith(';') ? value : value + ';'
 		}).join('\n') + '\n'
 		if (this.config.verbose) this.log('debug', 'Sending: ' + payload)
-		if (this._authenticated && this.socket && this.socket.isConnected) this.socket.send(payload).catch((error) => this.handleError(error))
+		socket.send(payload).catch((error) => {
+			if (socket === this.socket) this.handleError(error)
+		})
 	},
 
 	receiveData: function(data) {
 		this._rxBuffer = (this._rxBuffer || '') + data
-		for (const prompt of ['Enter password:', 'Welcome to VR-6HD.']) {
-			const at = this._rxBuffer.indexOf(prompt)
-			if (at !== -1) {
-				this._rxBuffer = this._rxBuffer.slice(0, at) + this._rxBuffer.slice(at + prompt.length)
-				this.updateData(prompt)
+		// Discard login banners and echoed credentials before logging or parsing replies.
+		while (!this._authenticated) {
+			const prompt = /Enter password:|Welcome to VR-6HD\./.exec(this._rxBuffer)
+			if (!prompt) {
+				this._rxBuffer = this._rxBuffer.slice(-32)
+				return
 			}
+			this._rxBuffer = this._rxBuffer.slice(prompt.index + prompt[0].length)
+			this.updateData(prompt[0])
 		}
 		const end = this._rxBuffer.lastIndexOf(';')
 		if (end !== -1) {
@@ -233,8 +234,8 @@ module.exports = {
 			this.updateStatus(InstanceStatus.Ok)
 			this.log('info', 'Authenticated.')
 			this.sendRawCommand('VER')
-			this.requestData('0A0003', '000001')
 			this.startInterval()
+			if (!this.INTERVAL) this.requestData('0A0003', '000001')
 			this.refreshMemoryNames()
 			return
 		}
@@ -264,7 +265,7 @@ module.exports = {
 			this.sendRawCommands([
 				'TLY;', 'QPGM;', 'QPST;', 'QPPS:PinP1;', 'QPPS:PinP2;', 'QPPW:PinP1;', 'QPPW:PinP2;',
 				'QDSK:DSK1;', 'QDVW:DSK1;', 'QSTRTY;', 'QSTRST;', 'QSTRTM;', 'STRSTB;',
-				'QVPS;', 'VPSTB;', 'QSRTIST;', 'SRTISTB;', 'SPLV;',
+				'QPBTY;', 'SPLV;',
 				'RQH:0A0003,000001;',
 			])
 		}
@@ -275,7 +276,9 @@ module.exports = {
 	updateDeviceState: function(command, params) {
 		if (!this.state) this.state = {}
 		const state = this.state
-		if (command === 'VER') {
+		if (command === 'ERR') {
+			this.log('warn', `VR-6HD rejected a command (error ${params[0]}).`)
+		} else if (command === 'VER') {
 			this.MODEL = params[0] || ''
 			this.VERSION = params[1] || ''
 		} else if (command === 'TLY') {
@@ -286,31 +289,44 @@ module.exports = {
 		} else if (command === 'PST') {
 			state.pstSource = params[0] || ''
 			state.pstInput = params[1] || ''
-		} else if (command === 'PPS') {
-			state.pinpProgram = state.pinpProgram || {}
-			state.pinpProgram[params[0]] = params[1] === 'ON'
-		} else if (command === 'PPW') {
-			state.pinpPreview = state.pinpPreview || {}
-			state.pinpPreview[params[0]] = params[1] === 'ON'
-		} else if (command === 'DSK') {
-			state.dskProgram = params[1] === 'ON'
-		} else if (command === 'DVW') {
-			state.dskPreview = params[1] === 'ON'
+		} else if (command === 'PPS' || command === 'PPW') {
+			if (!['PinP1', 'PinP2'].includes(params[0])) return
+			const property = command === 'PPS' ? 'pinpProgram' : 'pinpPreview'
+			state[property] = state[property] || {}
+			state[property][params[0]] = ['ON', 'OFF'].includes(params[1]) ? params[1] === 'ON' : undefined
+		} else if (command === 'DSK' || command === 'DVW') {
+			if (params[0] !== 'DSK1') return
+			const property = command === 'DSK' ? 'dskProgram' : 'dskPreview'
+			state[property] = ['ON', 'OFF'].includes(params[1]) ? params[1] === 'ON' : undefined
 		} else if (command === 'STRST') {
 			state.streamStatus = params[0] || ''
 		} else if (command === 'STRTY') {
+			if (state.streamType && state.streamType !== params[0]) state.streamStatus = ''
 			state.streamType = params[0] || ''
 		} else if (command === 'STRSTB') {
 			state.streamReadyStatus = params[0] || ''
 		} else if (command === 'STRTM') {
 			state.streamTime = params[0] || ''
-		} else if (command === 'VPS') {
+		} else if (command === 'PBTY') {
+			// QVPS and QSRTIST are only valid in their respective input modes.
+			state.playerType = params[0]
+			if (state.playerType !== 'V.PLAYER') {
+				state.videoPlayerStatus = ''
+				state.videoPlayerReadyStatus = ''
+			}
+			if (state.playerType !== 'SRT') {
+				state.srtInStatus = ''
+				state.srtInReadyStatus = ''
+			}
+			if (state.playerType === 'V.PLAYER') this.sendRawCommands(['QVPS;', 'VPSTB;'])
+			if (state.playerType === 'SRT') this.sendRawCommands(['QSRTIST;', 'SRTISTB;'])
+		} else if (command === 'VPS' && state.playerType !== 'SRT') {
 			state.videoPlayerStatus = params[0] || ''
-		} else if (command === 'VPSTB') {
+		} else if (command === 'VPSTB' && state.playerType !== 'SRT') {
 			state.videoPlayerReadyStatus = params[0] || ''
-		} else if (command === 'SRTIST') {
+		} else if (command === 'SRTIST' && state.playerType !== 'V.PLAYER') {
 			state.srtInStatus = params[0] || ''
-		} else if (command === 'SRTISTB') {
+		} else if (command === 'SRTISTB' && state.playerType !== 'V.PLAYER') {
 			state.srtInReadyStatus = params[0] || ''
 		} else if (command === 'SPLV') {
 			state.audioMeters = params
@@ -341,17 +357,10 @@ module.exports = {
 				state.memoryNames[memoryIndex] = nameBytes.replace(/\0/g, '').trimEnd()
 			} else if (address === '0A0003' && /^[0-9A-F]{2}$/.test(value)) {
 				const loadedMemory = parseInt(value, 16)
+				if (loadedMemory !== 0x7f && loadedMemory >= this.CHOICES_MEMORY.length) return
 				state.loadedMemory = loadedMemory === 0x7f ? 'Last Memory' : loadedMemory + 1
 				state.loadedMemoryIndex = loadedMemory === 0x7f ? null : loadedMemory
 			}
-		}
-	},
-
-	checkTally: function(input, status) {
-		const index = Number(input)
-		if (Number.isInteger(index) && index >= 0 && index < this.TALLYDATA.length) {
-			this.state.tally = this.state.tally || []
-			this.state.tally[index] = Number(status)
 		}
 	},
 }

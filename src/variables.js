@@ -23,7 +23,7 @@ module.exports = {
 		].map(([variableId, name]) => ({ variableId, name }))
 		this.CHOICES_MEMORY.forEach((memory) => variables.push({ variableId: `memory_${memory.id + 1}_name`, name: `Scene Memory ${memory.id + 1} Name` }))
 		this.TALLYDATA.forEach((input) => variables.push({ variableId: `tally_${input.shortlabel}`, name: `${input.label} Tally (0 Off, 1 PGM, 2 Preview, 3 Both)` }))
-		this.AUDIO_METER_NAMES.forEach((meter) => variables.push({ variableId: `audio_meter_${meter.id.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, name: `${meter.label} Audio Meter (dB x10, -INF as text)` }))
+		this.AUDIO_METER_NAMES.forEach((meter) => variables.push({ variableId: `audio_meter_${meter.id.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, name: `${meter.label} Audio Meter (dB, -INF as text)` }))
 		this.setVariableDefinitions(variables)
 		this.checkVariables()
 	},

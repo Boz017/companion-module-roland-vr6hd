@@ -106,7 +106,8 @@ module.exports = {
 				defaultStyle: { color: white, bgcolor: orange },
 				callback: (feedback) => {
 					const reading = self.state.audioMeters && self.state.audioMeters[Number(feedback.options.meter)]
-					return reading !== undefined && String(reading).toUpperCase() !== '-INF' && Number(reading) / 10 >= Number(feedback.options.threshold)
+					// SPLV reports dB directly. Only the level-setting commands use tenths.
+					return reading !== '' && Number.isFinite(Number(reading)) && Number(reading) > Number(feedback.options.threshold)
 				},
 			},
 		}

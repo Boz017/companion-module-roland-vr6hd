@@ -1,5 +1,5 @@
 const constants = require('./constants')
-const { sourceName } = require('./utils')
+const { findChoice, sourceName } = require('./utils')
 
 // Keep the original script in slot 0. Companion stores the last applied
 // upgrade index in each connection and action, not the module version.
@@ -13,7 +13,7 @@ module.exports = [
 			input_assign: { input: constants.CHOICES_INPUTS, assign: constants.CHOICES_INPUTSASSIGN },
 			output_assign: { output: constants.CHOICES_OUTPUTS, assign: constants.CHOICES_OUTPUTSASSIGN },
 			aux_assign: { assign: constants.CHOICES_INPUTSAUXASSIGN },
-			pnpkey_enable: { pinp: constants.CHOICES_PINPDSK },
+			pnpkey_enable: { pinp: constants.CHOICES_PINPDSK, enable: [{ id: 0 }, { id: 1 }] },
 			set_transition_type: { type: constants.CHOICES_TRANSITION_TYPES },
 			set_mix_type: { type: constants.CHOICES_MIX_TYPES },
 			set_wipe_type: { type: constants.CHOICES_WIPE_TYPES },
@@ -29,14 +29,14 @@ module.exports = [
 		}
 		for (const action of props.actions) {
 			const options = { ...action.options }
-			let valid = true
+			let valid = typeof action.actionId === 'string' && !action.actionId.startsWith('camera_control_')
 			if (['select_pgm', 'select_pvw'].includes(action.actionId)) {
 				const source = sourceName.call(constants, options.input)
 				if (source) options.input = source
 				else valid = false
 			}
 			for (const [key, choices] of Object.entries(supported[action.actionId] || {})) {
-				const choice = choices.find(choice => String(choice.id) === String(options[key]))
+				const choice = findChoice(choices, options[key])
 				if (!choice) valid = false
 				else options[key] = choice.id
 			}

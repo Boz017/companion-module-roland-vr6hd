@@ -27,51 +27,29 @@ class vr6hdInstance extends InstanceBase {
 			...utils
 		})
 
-		this.socket = undefined;
-
-		this.INTERVAL = null; //used for polling device for feedbacks
-
-		this.MODEL = '';
-		this.VERSION = '';
-		this.state = {};
+		this.state = {}
 	}
 
 	async destroy() {
-		if (this._memoryNameRefreshTimer) clearTimeout(this._memoryNameRefreshTimer)
-		this._memoryNameRefreshTimer = null
+		this.stopPolling()
 		this._authenticated = false
-		if (this.socket !== undefined) {
-			this.socket.destroy()
-			this.socket = undefined
-		}
-
-		if (this.INTERVAL !== undefined) {
-			clearInterval(this.INTERVAL)
-			delete this.INTERVAL
-		}
+		this.socket?.destroy()
+		this.socket = undefined
 	}
 
 	async init(config) {
-		this.updateStatus('connecting')
-		this.configUpdated(config)
+		await this.configUpdated(config)
 	}
 
 	async configUpdated(config) {
-		// polling is running and polling has been de-selected by config change
-		if (this.INTERVAL !== undefined) {
-			clearInterval(this.INTERVAL)
-			delete this.INTERVAL
-		}
+		this.updateStatus(InstanceStatus.Connecting)
 		this.config = config
-		
-		this.initActions()
 		this.initFeedbacks()
 		this.initVariables()
 		this.initPresets()
 
 		this.init_tcp()
 	}
-	
 }
 
 runEntrypoint(vr6hdInstance, UpgradeScripts)

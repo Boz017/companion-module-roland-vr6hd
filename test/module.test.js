@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { validateManifest } = require('@companion-module/base')
+const { InstanceStatus, validateManifest } = require('@companion-module/base')
 const { runThroughUpgradeScripts } = require('../node_modules/@companion-module/base/dist/internal/upgrade')
 const upgradeScripts = require('../src/upgrades')
 
@@ -96,6 +96,18 @@ test('assignments translate stable choice IDs to real device values', async () =
 	assert.deepEqual(self.sent, ['DTH:000005,06;\n', 'DTH:000000,17;\n', 'DTH:000006,05;\n', 'DTH:00000C,16;\n'])
 })
 
+test('malformed imports cannot select a live input, overwrite a scene or round to another macro', async () => {
+	const self = instance()
+	for (const input of [false, true, [], [1], ' ', '0x1', null]) await act(self, 'select_pgm', { input })
+	await act(self, 'save_memory_trigger', { memory: [0] })
+	await act(self, 'initialize_memory_trigger', { memory: [1] })
+	await act(self, 'run_macro', { macro: 1.5 })
+	await act(self, 'audio_input_level', { input: 'XLR1', level: ' ' })
+	await act(self, 'run_macro', { macro: '100' })
+	await act(self, 'audio_input_level', { input: 'XLR1', level: '-60' })
+	assert.deepEqual(self.sent, ['MCREX:MACRO100;\n', 'IAL:XLR1,-60;\n'])
+})
+
 test('saved Program key action defaults to Program, explicit Preview stays Preview', async () => {
 	const self = instance()
 	await act(self, 'pnpkey_enable', { pinp: 18, enable: 1 })
@@ -133,6 +145,17 @@ test('legacy review action is inert even when disconnected', async () => {
 	assert.match(self.logged.at(-1)[1], /requires review/)
 })
 
+test('removed camera controls and malformed selections retain their settings for manual review', () => {
+	const actions = {
+		a: { id: 'a', actionId: 'camera_control_pan', options: { camera: 1, direction: 'left' } },
+		b: { id: 'b', actionId: 'select_pgm', options: { input: false } },
+		c: { id: 'c', actionId: 'save_memory_trigger', options: { memory: [0] } },
+	}
+	const { updatedActions } = runThroughUpgradeScripts(actions, {}, 0, upgradeScripts, { poll_interval: 0 })
+	for (const id of ['a', 'b', 'c']) assert.equal(updatedActions[id].actionId, 'legacy_unsupported')
+	assert.match(updatedActions.a.options.detail, /camera_control_pan.*left/)
+})
+
 test('partial replies and ASCII control bytes update tally and variables correctly', () => {
 	const self = instance()
 	self.receiveData('\x02PGM:HD')
@@ -162,6 +185,7 @@ test('key toggle requests fresh status when unknown and only toggles known state
 
 test('stream toggle uses the correct mode and waits during transitions', async () => {
 	const self = instance()
+	self.INTERVAL = true
 	await act(self, 'stream_record_toggle')
 	assert.equal(self.sent.at(-1), 'QSTRTY;\nQSTRST;\n')
 	self.receiveData('STRTY:RTMP;STRST:STOP;')
@@ -176,6 +200,42 @@ test('stream toggle uses the correct mode and waits during transitions', async (
 	assert.equal(self.sent.at(-1), 'SRTOSS:STOP;\n')
 })
 
+test('a mode change invalidates the previous stream state and a toggle can refresh with polling off', async () => {
+	const self = instance()
+	self.receiveData('STRTY:RTMP;STRST:ONAIR;')
+	await act(self, 'stream_record_type', { type: 'SRT' })
+	assert.equal(self.values.stream_status, '')
+	await act(self, 'stream_record_toggle')
+	assert.equal(self.sent.at(-1), 'QSTRTY;\nQSTRST;\n')
+	assert.ok(!self.sent.includes('STROA:STOP;\n'))
+	self.receiveData('STRTY:SRT;STRST:STOP;')
+	await act(self, 'srt_output_control', { command: 'START' })
+	await act(self, 'stream_record_toggle')
+	assert.deepEqual(self.sent.slice(-2), ['SRTOSS:START;\n', 'QSTRTY;\nQSTRST;\n'])
+})
+
+test('polls only the active player and clears inactive feedback even if old replies arrive late', (t) => {
+	const self = instance()
+	self.config.poll_interval = 1000
+	t.after(() => self.stopPolling())
+	self.startInterval()
+	assert.match(self.sent[0], /QPBTY;/)
+	assert.doesNotMatch(self.sent[0], /QVPS;|QSRTIST;/)
+	self.receiveData('PBTY:V.PLAYER;ACK;VPS:PLAY;VPSTB:OK;')
+	assert.equal(self.sent.at(-1), 'QVPS;\nVPSTB;\n')
+	assert.equal(feedback(self, 'video_player_playing'), true)
+	self.receiveData('PBTY:SRT;VPS:PLAY;VPSTB:OK;SRTIST:STARTED;SRTISTB:OK;')
+	assert.equal(self.sent.at(-1), 'QSRTIST;\nSRTISTB;\n')
+	assert.equal(feedback(self, 'video_player_playing'), false)
+	assert.equal(feedback(self, 'video_player_ready'), false)
+	assert.equal(feedback(self, 'srt_in_started'), true)
+	self.receiveData('PBTY:V.PLAYER;SRTIST:STARTED;')
+	assert.equal(feedback(self, 'srt_in_started'), false)
+	assert.equal(self.values.srt_in_ready, '')
+	self.resetConnectionState()
+	assert.equal(self.INTERVAL, null)
+})
+
 test('scene memory names and loaded-memory status are decoded', () => {
 	const self = instance()
 	self.receiveData('DTH:600000,53756E6461792020;DTH:0A0003,00;')
@@ -185,14 +245,45 @@ test('scene memory names and loaded-memory status are decoded', () => {
 	assert.equal(self.getMemoryChoices()[0].label, '1: Sunday')
 	self.receiveData('DTH:600100,41;DTH:600101,42;')
 	assert.equal(self.values.memory_2_name, 'AB')
+	self.receiveData('DTH:0A0003,7F;DTH:0A0003,FF;')
+	assert.equal(self.values.loaded_memory_name, 'Last Memory')
 })
 
-test('audio meter threshold handles decibels and negative infinity', () => {
+test('disconnect cancels a pending scene name refresh and device errors are visible', async () => {
 	const self = instance()
-	self.receiveData('SPLV:-150,-INF;')
-	assert.equal(self.values.audio_meter_xlr1, '-150')
-	assert.equal(feedback(self, 'audio_meter_over', { meter: 0, threshold: -20 }), true)
-	assert.equal(feedback(self, 'audio_meter_over', { meter: 1, threshold: -20 }), false)
+	await act(self, 'initialize_memory_trigger', { memory: 31 })
+	assert.deepEqual(self.sent, ['DTH:0A0002,1F;\n'])
+	assert.ok(self._memoryNameRefreshTimer)
+	self.receiveData('ERR:4;')
+	assert.match(self.logged.at(-1)[1], /error 4/)
+	self.resetConnectionState()
+	assert.equal(self._memoryNameRefreshTimer, null)
+})
+
+test('SPLV uses whole dB and only valid readings above the threshold trigger feedback', () => {
+	const self = instance()
+	self.receiveData('SPLV:-15,-INF,-60,-20,,0;')
+	assert.equal(self.values.audio_meter_xlr1, '-15')
+	const over = meter => feedback(self, 'audio_meter_over', { meter, threshold: -20 })
+	assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(over), [true, false, false, false, false, true, false])
+})
+
+test('invalid or incomplete layer status cannot turn a toggle into an ON command', async () => {
+	const self = instance()
+	self.receiveData('PPS:PinP1,ON;PPS:PinP1;DVW:DSK1,UNKNOWN;DVW:DSK2,OFF;')
+	await act(self, 'pnpkey_toggle', { layer: 'PinP1', bus: 'program' })
+	await act(self, 'pnpkey_toggle', { layer: 'DSK1', bus: 'preview' })
+	assert.deepEqual(self.sent, ['QPPS:PinP1;\n', 'QDVW:DSK1;\n'])
+})
+
+test('connection errors report a valid Companion status', () => {
+	const self = instance()
+	for (const code of ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET']) {
+		self.handleError({ code })
+		assert.equal(self.status, InstanceStatus.ConnectionFailure)
+	}
+	self.handleError(new Error('unknown'))
+	assert.equal(self.status, InstanceStatus.UnknownError)
 })
 
 test('connection resets discard stale tally, stream and key status; actions wait for authentication', async () => {
@@ -209,14 +300,17 @@ test('connection resets discard stale tally, stream and key status; actions wait
 test('fragmented password prompt and welcome authenticate before polling', () => {
 	const self = instance()
 	self._authenticated = false
+	self.config.verbose = true
 	self.refreshMemoryNames = () => {}
 	self.receiveData('Enter pass')
 	assert.equal(self.sent.length, 0)
 	self.receiveData('word:')
 	assert.equal(self.sent.at(-1), 'test-password\n')
-	self.receiveData('Welcome to VR-')
-	self.receiveData('6HD.')
+	self.receiveData('test-password\r\nWelcome to VR-')
+	self.receiveData('6HD.\r\n\x02VER:VR-6HD,2.20;')
 	assert.equal(self._authenticated, true)
+	assert.equal(self.values.version, '2.20')
+	assert.doesNotMatch(JSON.stringify(self.logged), /test-password/)
 	assert.deepEqual(self.sent.slice(1), ['VER;\n', 'RQH:0A0003,000001;\n'])
 	assert.equal(self.INTERVAL, null)
 })

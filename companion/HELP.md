@@ -7,7 +7,7 @@ This module controls the Roland VR-6HD over its LAN control connection.
 - Enter the switcher's IP address and network password.
 - The default TCP port is 8023.
 - Basic LAN commands and feedback polling require VR-6HD system version 2.20 or later.
-- Set the poll interval to `0` to disable status polling. The default is 1000 ms.
+- Set the poll interval to `0` to disable status polling. The default is 1000 ms. Positive values below 250 ms use 250 ms.
 - Enable verbose logging to see the commands sent and replies received.
 
 ## Actions
@@ -50,7 +50,7 @@ PTZ camera control is not included in this update; use a separate Companion PTZ 
 
 ## Upgrading existing buttons
 
-Back up your Companion configuration before upgrading. Supported saved Program/Preview sources and Program Key/DSK buttons are migrated automatically. Unsupported legacy choices (including SDI ports and Sub Program layers) are converted into inert **Legacy Action (requires review)** buttons; replace those manually. The old integrated PTZ actions are not migrated. If upgrading an unofficial 1.1.x build, reselect saved Still-View output and N/A input assignments. State-dependent toggles require a known status; polling should remain enabled if you use them.
+Back up your Companion configuration before upgrading. Supported saved Program/Preview sources and Program Key/DSK buttons are migrated automatically. Unsupported legacy choices, including SDI ports, Sub Program layers and removed PTZ controls, become inert **Legacy Action (requires review)** entries. Replace these manually using the original settings shown in each entry. If upgrading an unofficial 1.1.x build, reselect saved Still-View output and N/A input assignments. Keep polling enabled for state-dependent toggles.
 
 ## Feedbacks
 
@@ -75,7 +75,7 @@ Variables use the `vr6hd` namespace and appear after the module connection is ad
 - `$(vr6hd:stream_status)`, `$(vr6hd:stream_type)`, `$(vr6hd:stream_ready)`, `$(vr6hd:stream_time)`
 - `$(vr6hd:video_player_status)`, `$(vr6hd:video_player_ready)`, `$(vr6hd:srt_in_status)`, `$(vr6hd:srt_in_ready)`
 - `$(vr6hd:loaded_memory_number)`, `$(vr6hd:loaded_memory_name)`, and `$(vr6hd:memory_1_name)` through `$(vr6hd:memory_32_name)`
-- Audio meter variables use IDs such as `$(vr6hd:audio_meter_xlr1)`, `$(vr6hd:audio_meter_v_player)`, and `$(vr6hd:audio_meter_out_main)`.
+- Audio meter variables report dB or `-INF`. Examples include `$(vr6hd:audio_meter_xlr1)`, `$(vr6hd:audio_meter_v_player)`, and `$(vr6hd:audio_meter_out_main)`.
 
 Input tally values follow Roland's status protocol: 0 off, 1 Program, 2 Preview, and 3 both.
 

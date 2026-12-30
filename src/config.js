@@ -28,7 +28,7 @@ module.exports = {
 			{
 				type: 'number',
 				id: 'poll_interval',
-				label: 'Feedback Poll Interval (ms, 0 disables polling)',
+				label: 'Feedback Poll Interval (250–10000 ms, 0 disables polling)',
 				min: 0,
 				max: 10000,
 				default: 1000,
@@ -38,6 +38,7 @@ module.exports = {
 				type: 'checkbox',
 				id: 'verbose',
 				label: 'Enable Verbose Logging',
+				width: 6,
 				default: false
 			},
 			{

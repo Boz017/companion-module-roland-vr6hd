@@ -25,8 +25,7 @@ module.exports = {
 				}
 			],
 			callback: async function(action) {
-				const macro = Math.max(1, Math.min(100, Math.round(Number(action.options.macro) || 1)))
-				self.sendRawCommand(`MCREX:MACRO${macro};`)
+				self.sendRawCommand(`MCREX:MACRO${action.options.macro};`)
 			}
 		}
 
@@ -609,8 +608,8 @@ module.exports = {
 				let address = '0A' + '00' + '02';
 				let value = options.memory.toString(16).padStart(2, '0').toUpperCase();
 				self.sendCommand(address, value);
-				const socket = self.socket
-				setTimeout(() => { if (self.socket === socket && self._authenticated) self.refreshMemoryNames() }, 500);
+				clearTimeout(self._memoryNameRefreshTimer)
+				self._memoryNameRefreshTimer = setTimeout(() => self.refreshMemoryNames(), 500)
 			}
 		};
 
@@ -689,16 +688,33 @@ module.exports = {
 			callback: async function(action) { self.sendRawCommand(`SRTISS:${action.options.command};`); },
 		};
 
+		const controlStream = (type, command) => {
+			self.sendRawCommand(`${type === 'SRT' ? 'SRTOSS' : 'STROA'}:${command};`)
+			// Don't let another press toggle from the previous stable state.
+			if (self.state.streamType === type) {
+				self.state.streamStatus = command === 'START' ? 'STARTING' : 'STOPPING'
+				self.checkFeedbacks()
+				self.checkVariables()
+			}
+		}
+
 		actions.stream_record_type = {
 			name: 'Set Stream & Record Type',
 			options: [{ type: 'dropdown', label: 'Type', id: 'type', default: 'RTMP', choices: [{ id: 'RTMP', label: 'RTMP Stream / Record' }, { id: 'SRT', label: 'SRT Out' }] }],
-			callback: async function(action) { self.sendRawCommand(`STRTY:${action.options.type};`); },
+			callback: async function(action) {
+				self.sendRawCommand(`STRTY:${action.options.type};`)
+				self.state.streamType = ''
+				self.state.streamStatus = ''
+				self.checkFeedbacks()
+				self.checkVariables()
+				self.sendRawCommands(['QSTRTY;', 'QSTRST;'])
+			},
 		};
 
 		actions.stream_record_control = {
 			name: 'Start / Stop Stream & Record',
 			options: [{ type: 'dropdown', label: 'Command', id: 'command', default: 'START', choices: [{ id: 'START', label: 'Start' }, { id: 'STOP', label: 'Stop' }] }],
-			callback: async function(action) { self.sendRawCommand(`STROA:${action.options.command};`); },
+			callback: async function(action) { controlStream('RTMP', action.options.command) },
 		};
 
 		actions.stream_record_toggle = {
@@ -712,18 +728,10 @@ module.exports = {
 					self.log('warn', 'Cannot toggle Stream & Record until the current stream type is known.')
 					return
 				}
-				if (status === 'STOP') {
-					self.sendRawCommand(streamType === 'SRT' ? 'SRTOSS:START;' : 'STROA:START;')
-					self.state.streamStatus = 'STARTING'
-					self.checkFeedbacks()
-					self.checkVariables()
-				} else if (status === 'ONAIR') {
-					self.sendRawCommand(streamType === 'SRT' ? 'SRTOSS:STOP;' : 'STROA:STOP;')
-					self.state.streamStatus = 'STOPPING'
-					self.checkFeedbacks()
-					self.checkVariables()
+				if (status === 'STOP' || status === 'ONAIR') {
+					controlStream(streamType, status === 'STOP' ? 'START' : 'STOP')
 				} else if (status === 'STARTING' || status === 'STOPPING') {
-					// Wait for the in-progress transition to finish before toggling again.
+					if (!self.INTERVAL) self.sendRawCommands(['QSTRTY;', 'QSTRST;'])
 				} else {
 					// Request a fresh status so the next press can act on known state.
 					self.sendRawCommands(['QSTRTY;', 'QSTRST;'])
@@ -735,7 +743,7 @@ module.exports = {
 		actions.srt_output_control = {
 			name: 'Start / Stop SRT Output',
 			options: [{ type: 'dropdown', label: 'Command', id: 'command', default: 'START', choices: [{ id: 'START', label: 'Start' }, { id: 'STOP', label: 'Stop' }] }],
-			callback: async function(action) { self.sendRawCommand(`SRTOSS:${action.options.command};`); },
+			callback: async function(action) { controlStream('SRT', action.options.command) },
 		};
 
 		actions.audio_player_control = {
@@ -778,15 +786,16 @@ module.exports = {
 						options.input = self.sourceName(options.input)
 					}
 					if (option.type === 'dropdown') {
-						const choice = option.choices.find(choice => String(choice.id) === String(options[option.id]))
+						const choice = self.findChoice(option.choices, options[option.id])
 						if (!choice) {
 							self.log('warn', `Unsupported VR-6HD option: ${actionId}/${option.id}=${options[option.id]}`)
 							return
 						}
 						options[option.id] = choice.id
 					} else if (option.type === 'number') {
-						const value = options[option.id] === '' || options[option.id] == null ? NaN : Number(options[option.id])
-						if (!Number.isFinite(value) || value < option.min || value > option.max) {
+						const raw = options[option.id]
+						const value = typeof raw === 'string' && /^-?\d+$/.test(raw) ? Number(raw) : raw
+						if (!Number.isInteger(value) || value < option.min || value > option.max) {
 							self.log('warn', `Invalid VR-6HD number: ${actionId}/${option.id}`)
 							return
 						}
